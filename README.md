@@ -36,26 +36,26 @@ Microsoft Foundry hosts Foundry Agent Service as a capability. Foundry Agent ser
 #### Workflow
 
 1. An application user interacts with a chat UI. The requests are routed through Azure Application Gateway. Azure Web Application Firewall inspects these requests before it forwards them to the back-end App Service.
-1. When the web application receives a message, it passes it along with the conversation ID to the Foundry prompt-based agent through the [Microsoft Agent Framework](https://github.com/microsoft/agent-framework), which calls the [OpenAI Conversations](https://ai.azure.com/api-reference/conversations/create-conversation/) and [Responses](https://ai.azure.com/api-reference/responses/create-response/) APIs under the hood. The web application calls the agent over a private endpoint and authenticates to Foundry by using its managed identity.
-1. The agent processes the user's request based on the instructions in its system prompt. To fulfill the user's intent, the agent uses a configured language model and connected tools and knowledge stores.
-1. The agent connects to the knowledge store (Azure AI Search) in the private network via a private endpoint.
+1. When the web application receives a message, it passes it along with the serialized conversation session to the hosted agent through the [Microsoft Agent Framework](https://github.com/microsoft/agent-framework), which calls the [Responses](https://ai.azure.com/api-reference/responses/create-response/) API under the hood. The web application calls the agent over a private endpoint and authenticates to Foundry by using its managed identity.
+1. The hosted agent runs as your own containerized code on Microsoft-managed infrastructure, deployed to Foundry Agent Service. It processes the user's request based on the instructions in its system prompt and uses a configured language model and connected tools.
+1. The agent consults Bing for grounding data through a project connection, reached over the private network.
 1. Requests to approved public tools, such as public MCP servers, traverse Azure Firewall for inspection and egress policy enforcement. Calls to private MCP servers use private addressing to reach a dedicated subnet in the workload virtual network. The implementation reserves and secures this delegated subnet but doesn't deploy an MCP server or Azure Container Apps environment.
 1. The agent connects to its configured language model and passes relevant context.
-1. Before the agent returns the response to the UI, it persists the request, the generated response, and a list of consulted knowledge stores into a dedicated memory database. This database maintains the complete conversation history, which enables context-aware interactions and allows users to resume conversations with the agent without losing prior context.
+1. Before the agent returns the response to the UI, it persists the request and the generated response into a dedicated memory database (Azure Cosmos DB). This database maintains the complete conversation history, which enables context-aware interactions and allows users to resume conversations with the agent without losing prior context.
 
 ### Deploying an agent into Microsoft Foundry Agent service
 
-Project-scoped agents are created and managed through the Foundry [Agents REST API](https://ai.azure.com/api-reference/agents/), which is the underlying primitive for agent lifecycle operations. The Microsoft Foundry portal and the [Foundry SDK](https://github.com/Azure/azure-sdk-for-net/tree/main/sdk/ai/Azure.AI.Projects) consume this API. Since the data plane to Foundry is private, all of these operations are restricted to being executed from within a private network connected to the private endpoint of Foundry.
+This implementation deploys a **hosted agent**: your own code running as a containerized application on Microsoft-managed infrastructure within Foundry Agent Service. The agent is built from the source in [`src/agent/`](src/agent/), packaged as a container image, and registered with Foundry Agent Service through the [Agents REST API](https://ai.azure.com/api-reference/agents/) using the Responses protocol (version 2.0.0). Since the data plane to Foundry is private, all of these operations are restricted to being executed from within a private network connected to the private endpoint of Foundry.
 
-Ideally agents should be source-controlled and a versioned asset. You then can deploy agents in a coordinated way with the rest of your workload's code. In this deployment guide, you'll create an agent from the jump box to simulate a deployment pipeline which could have created the agent.
+Ideally agents should be source-controlled and a versioned asset. You then can deploy agents in a coordinated way with the rest of your workload's code. In this deployment guide, you'll build the agent image into an Azure Container Registry and register it from the jump box to simulate a deployment pipeline running inside your network.
 
 If using the Foundry portal is desired, then the web browser experience must be performed from a VM within the network or from a workstation that has VPN access to the private network and can properly resolve private DNS records.
 
 ### Invoking the agent from .NET code hosted in an Azure Web App
 
-A chat UI application is deployed into a private Azure App Service. The UI is accessed through Application Gateway (WAF). The .NET code uses the [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) with the Foundry provider to connect to the workload's agent through the project-scoped endpoint. At this scope, applications can choose between Microsoft Agent Framework or the [Foundry SDK](https://github.com/Azure/azure-sdk-for-net/tree/main/sdk/ai/Azure.AI.Projects). The project-scoped endpoint is accessed through the Foundry private endpoint within the virtual network.
+A chat UI application is deployed into a private Azure App Service as a container image. The UI is accessed through Application Gateway (WAF). The .NET code uses the [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) with the Foundry provider to connect to the workload's hosted agent through its per-agent endpoint, derived from the project-scoped endpoint and the registered agent name. The endpoint is accessed through the Foundry private endpoint within the virtual network.
 
-Agent invocation at runtime uses a different API surface than agent lifecycle management. [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) uses exclusively the [OpenAI Conversations](https://ai.azure.com/api-reference/conversations/create-conversation/) and [Responses](https://ai.azure.com/api-reference/responses/create-response/) APIs, identifying the agent by name and version directly in the request body.
+Agent invocation at runtime uses a different API surface than agent lifecycle management. [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) uses exclusively the [Responses](https://ai.azure.com/api-reference/responses/create-response/) API, identifying the agent by name in the request path. Multi-turn conversations are maintained by round-tripping a serialized Microsoft Agent Framework session between the stateless web app and the client; the first turn pins the conversation to a shared hosted-agent sandbox provisioned through the agent administration API.
 
 ## Deployment guide
 
@@ -74,6 +74,7 @@ Follow these instructions to deploy this example to your Azure subscription, try
     - `Microsoft.Compute`
     - `Microsoft.DocumentDB`
     - `Microsoft.Insights`
+    - `Microsoft.ContainerRegistry`
     - `Microsoft.KeyVault`
     - `Microsoft.ManagedIdentity`
     - `Microsoft.Network`
@@ -93,6 +94,7 @@ Follow these instructions to deploy this example to your Azure subscription, try
     - Public IPv4 Addresses - Standard: 4
     - Standard DSv3 Family vCPU: 2
     - Grounding with Bing (G1): 1
+    - Azure Container Registries: 1 Premium instance (Premium is required for private endpoints; Basic and Standard don't support them)
     - Storage Account (Standard_ZRS): 1
     - Storage Account (Standard_GZRS): 1
 
@@ -192,9 +194,9 @@ The following steps are required to deploy the infrastructure from the command l
 
 ### 2. Deploy an agent in the Microsoft Foundry Agent Service
 
-To test this scenario, you'll be deploying an AI agent included in this repository. The agent uses a GPT model combined with a Bing search for grounding data. Deploying an AI agent requires data plane access to Foundry. In this architecture, a network perimeter is established, and you must interact with the Foundry portal and its resources from within the network.
+To test this scenario, you'll be deploying a hosted AI agent included in this repository. The agent uses a GPT model combined with a Bing search for grounding data, and it runs as your own containerized code on Foundry Agent Service. Deploying an agent requires data plane access to Foundry. In this architecture, a network perimeter is established, and you must interact with the Foundry portal and its resources from within the network.
 
-The AI agent definition would likely be deployed from your application's pipeline running from a build agent in your workload's network or it could be deployed via singleton code in your web application. In this deployment, you'll create the agent from the jump box, which most closely simulates pipeline-based creation.
+The agent image would likely be built and registered from your application's pipeline running from a build agent in your workload's network or it could be deployed via singleton code in your web application. In this deployment, you'll build the agent image into the Azure Container Registry and register the hosted agent from the jump box, which most closely simulates pipeline-based creation.
 
 1. Connect to the virtual network via the deployed [Azure Bastion and the jump box](https://learn.microsoft.com/azure/bastion/bastion-connect-vm-rdp-windows#rdp). Alternatively, you can connect through a force-tunneled VPN or virtual network peering that you manually configure apart from these instructions.
 
@@ -227,43 +229,57 @@ The AI agent definition would likely be deployed from your application's pipelin
    $FOUNDRY_PROJECT_NAME="projchat"
    $MODEL_CONNECTION_NAME="agent-model"
    $BING_CONNECTION_ID="$(az cognitiveservices account show -n $FOUNDRY_NAME -g $RESOURCE_GROUP --query 'id' --out tsv)/projects/${FOUNDRY_PROJECT_NAME}/connections/${BING_CONNECTION_NAME}"
-   $FOUNDRY_AGENT_URL="https://${FOUNDRY_NAME}.services.ai.azure.com/api/projects/${FOUNDRY_PROJECT_NAME}/agents?api-version=v1"
+   $ACR_NAME="acr${BASE_NAME}"
+   $ACR_LOGIN_SERVER="$ACR_NAME.azurecr.io"
+   $AGENT_NAME="baseline-chatbot-agent"
+   $API_VERSION="2025-11-15-preview"
+   $FOUNDRY_BASE_URL="https://${FOUNDRY_NAME}.services.ai.azure.com/api/projects/${FOUNDRY_PROJECT_NAME}"
 
    echo $BING_CONNECTION_ID
    echo $MODEL_CONNECTION_NAME
-   echo $FOUNDRY_AGENT_URL
+   echo $ACR_LOGIN_SERVER
+   echo $FOUNDRY_BASE_URL
    ```
 
-1. Create the agent.
+1. Build the hosted agent image into the Azure Container Registry.
 
-   *This step provisions a long-lived AI agent from your jump box. This simulates a network-connected build agent performing in your pipeline.*
+   *This step builds the agent's container image from source and pushes it to the registry, simulating a network-connected build agent performing in your pipeline. The registry is reachable over its private endpoint from within the virtual network.*
 
    ```powershell
-   # Use the agent definition on disk
-   Invoke-WebRequest -Uri "https://github.com/Azure-Samples/microsoft-foundry-baseline/raw/refs/heads/main/agents/chat-with-bing.json" -OutFile "chat-with-bing.json"
+   # Clone the repo (or copy src/agent) onto the jump box, then build the image
+   git clone https://github.com/Azure-Samples/microsoft-foundry-baseline
+   cd microsoft-foundry-baseline\src\agent
 
-   # Update to match your environment
-   $chat_agent = Get-Content .\chat-with-bing.json -Raw | ConvertFrom-Json
-
-   $chat_agent.definition.model = $MODEL_CONNECTION_NAME
-   $chat_agent.definition.tools[0].bing_grounding.search_configurations[0].project_connection_id = $BING_CONNECTION_ID
-
-   $AGENT_BODY = $chat_agent | ConvertTo-Json -Depth 10 -Compress
-   $AGENT_BODY = $AGENT_BODY -replace '":','": '
-   $AGENT_BODY = $AGENT_BODY.Replace('"','\"')
-
-   # Persist the agent
-   az rest -u $FOUNDRY_AGENT_URL -m "post" --resource "https://ai.azure.com" -b $AGENT_BODY
-
-   # Capture the agent's name and latest version
-   $AGENT_RESPONSE=$(az rest -u $FOUNDRY_AGENT_URL -m 'get' --resource 'https://ai.azure.com' -o json)
-   $AGENT_ID=$($AGENT_RESPONSE | ConvertFrom-Json).last_id
-   $AGENT_VERSION=$($AGENT_RESPONSE | ConvertFrom-Json).data[-1].versions.latest.version
-
-   echo "$AGENT_ID (version $AGENT_VERSION)"
+   az acr build --registry $ACR_NAME --image agent:latest .
    ```
 
-   | :information: | You’ve just persisted a new versioned agent in Foundry AI Agent Service, including its instructions, tools, and model. The platform has stored a canonical agent definition in the `enterprise_memory` database, making the agent addressable, executable and ready for evaluation.|
+1. Register the hosted agent in Foundry.
+
+   *This step provisions a long-lived hosted agent from your jump box, pointing at the container image you just pushed.*
+
+   ```powershell
+   # Render the hosted agent definition from the source-controlled template by substituting
+   # the placeholders with your environment's values. The Bing grounding connection is referenced
+   # by full resource ID because the agent identity can't resolve project connections by name at runtime.
+   $agentTemplate = Get-Content ..\..\agents\chat-with-bing.json -Raw
+   $agentTemplate = $agentTemplate.Replace('{{ACR_LOGIN_SERVER}}', $ACR_LOGIN_SERVER)
+   $agentTemplate = $agentTemplate.Replace('{{BING_CONNECTION_ID}}', $BING_CONNECTION_ID)
+
+   # Write the rendered definition to a file and register it by file reference. Passing the body
+   # as a file (rather than an inline string) avoids shell-quoting issues with the JSON payload.
+   $agentTemplate | Out-File -FilePath .\agent-definition.json -Encoding utf8 -NoNewline
+
+   # Create the agent version from the container image reference
+   az rest --method POST --url "$FOUNDRY_BASE_URL/agents/$AGENT_NAME/versions?api-version=$API_VERSION" --resource "https://ai.azure.com" --body "@agent-definition.json"
+
+   # Capture the registered agent's name and latest version
+   $AGENT_RESPONSE=$(az rest --method GET --url "$FOUNDRY_BASE_URL/agents/$AGENT_NAME/versions?api-version=$API_VERSION" --resource "https://ai.azure.com" -o json)
+   $AGENT_VERSION=($AGENT_RESPONSE | ConvertFrom-Json).data[0].version
+
+   echo "$AGENT_NAME (version $AGENT_VERSION)"
+   ```
+
+   | :information: | You’ve just registered a new versioned hosted agent in Foundry AI Agent Service, backed by your container image. The platform has stored a canonical agent definition in the `enterprise_memory` database, making the agent addressable, executable and ready for evaluation.|
    | :-------: | :------------------------- |
 
 ### 3. Test the agent from the Foundry portal in the playground. *Optional.*
@@ -292,51 +308,26 @@ Here you'll test your Foundry orchestration agent by invoking it directly from t
 
 ### 4. Publish the chat front-end web app
 
-Workloads build chat functionality into an application. Those interfaces usually call APIs which in turn call into your Foundry agent orchestrator. This implementation comes with such an interface. You'll deploy it to Azure App Service using its [run from package](https://learn.microsoft.com/azure/app-service/deploy-run-package) capabilities.
+Workloads build chat functionality into an application. Those interfaces usually call APIs which in turn call into your Foundry agent orchestrator. This implementation comes with such an interface. You'll deploy it to Azure App Service as a container image pulled from the Azure Container Registry.
 
 In a production environment, you use a CI/CD pipeline to:
 
-- Build your web application
-- Create the project zip package
-- Upload the zip file to your Storage account from compute that is in or connected to the workload's virtual network.
+- Build your web application into a container image
+- Push the image to your Azure Container Registry from compute that is in or connected to the workload's virtual network
+- Update the App Service to run the new image (the app pulls it with its managed identity)
 
 For this deployment guide, you'll continue using your jump box to simulate part of that process.
 
-1. Using the same PowerShell terminal session from previous steps, download the web UI.
+1. Using the same PowerShell terminal session from previous steps, build the web UI image and push it to the registry.
 
    ```powershell
-   Invoke-WebRequest -Uri https://github.com/Azure-Samples/microsoft-foundry-baseline/raw/refs/heads/main/website/chatui.zip -OutFile chatui.zip
+   # Navigate to the chatui folder in the repo you already cloned, then build the image
+   cd ..\chatui
+
+   az acr build --registry $ACR_NAME --image chatui:latest .
    ```
 
-1. *(Recommended)* Verify the integrity of the downloaded zip file before uploading.
-
-   From your **local workstation** (bash):
-
-   ```bash
-   sha256sum website/chatui.zip
-   ```
-
-   From the **jump box** (PowerShell):
-
-   ```powershell
-   (Get-FileHash chatui.zip -Algorithm SHA256).Hash
-   ```
-
-   Both outputs should match the same SHA-256 hash.
-
-1. Upload the web application to Azure Storage, where the web app will load the code from.
-
-   ```powershell
-   az storage blob upload -f chatui.zip --account-name "stwebapp${BASE_NAME}" --auth-mode login -c deploy -n chatui.zip
-   ```
-
-1. Update the app configuration to use the agent you deployed.
-
-   ```powershell
-   az webapp config appsettings set -n "app-${BASE_NAME}" -g $RESOURCE_GROUP --settings AIAgentId="${AGENT_ID}" AIAgentVersion="${AGENT_VERSION}"
-   ```
-
-1. Restart the web app to load the site code and its updated configuration.
+1. Restart the web app to pull and run the new container image.
 
    ```powershell
    az webapp restart --name "app-${BASE_NAME}" --resource-group $RESOURCE_GROUP
