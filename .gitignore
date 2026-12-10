@@ -37,3 +37,8 @@ msbuild.wrn
 appgw.key
 appgw.pfx
 appgw.crt
+
+# Build artifacts (built from source via devcontainer / az acr build)
+*.zip
+src/chatui.zip
+src/agent.zip
