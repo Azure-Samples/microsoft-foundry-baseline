@@ -241,6 +241,14 @@ The agent image would likely be built and registered from your application's pip
    echo $FOUNDRY_BASE_URL
    ```
 
+1. Enable public network access on the registry for remote builds.
+
+   `az acr build` runs the image build on Microsoft-managed ACR Tasks agents that connect over the public network. The registry is deployed with public network access disabled and a Premium firewall that denies all traffic by default, so enable public access and allow the firewall's default action before running any remote builds:
+
+   ```powershell
+   az acr update --name $ACR_NAME --public-network-enabled true --default-action Allow
+   ```
+
 1. Build the hosted agent image into the Azure Container Registry.
 
    *This step builds the agent's container image from source and pushes it to the registry, simulating a network-connected build agent performing in your pipeline. The registry is reachable over its private endpoint from within the virtual network.*
@@ -325,6 +333,14 @@ For this deployment guide, you'll continue using your jump box to simulate part 
    cd ..\chatui
 
    az acr build --registry $ACR_NAME --image chatui:latest .
+   ```
+
+1. Disable public network access on the registry.
+
+   Now that all remote builds are complete, disable public network access and restore the firewall's default deny action to return the registry to its private-by-default configuration:
+
+   ```powershell
+   az acr update --name $ACR_NAME --public-network-enabled false --default-action Deny
    ```
 
 1. Restart the web app to pull and run the new container image.
