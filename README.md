@@ -254,9 +254,10 @@ The agent image would likely be built and registered from your application's pip
    *This step builds the agent's container image from source and pushes it to the registry, simulating a network-connected build agent performing in your pipeline. The registry is reachable over its private endpoint from within the virtual network.*
 
    ```powershell
-   # Clone the repo (or copy src/agent) onto the jump box, then build the image
-   git clone https://github.com/Azure-Samples/microsoft-foundry-baseline
-   cd microsoft-foundry-baseline\src\agent
+   # Download the repo onto the jump box without requiring Git
+   Invoke-WebRequest -Uri "https://github.com/Azure-Samples/microsoft-foundry-baseline/archive/refs/heads/main.zip" -OutFile baseline.zip
+   Expand-Archive -Path baseline.zip -DestinationPath .
+   cd microsoft-foundry-baseline-main\src\agent
 
    az acr build --registry $ACR_NAME --image agent:latest .
    ```
