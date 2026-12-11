@@ -1103,6 +1103,24 @@ resource appServicePrivateDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01'
   }
 }
 
+@description('Azure Container Registry private DNS zone. Used by the ACR private endpoint so the web app and Foundry Agent Service can resolve the registry over the private network.')
+resource acrPrivateDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
+  name: 'privatelink.azurecr.io'
+  location: 'global'
+  properties: {}
+
+  resource link 'virtualNetworkLinks' = {
+    name: 'acr'
+    location: 'global'
+    properties: {
+      virtualNetwork: {
+        id: virtualNetwork.id
+      }
+      registrationEnabled: false
+    }
+  }
+}
+
 // ---- Outputs ----
 
 @description('The name of the virtual network.')

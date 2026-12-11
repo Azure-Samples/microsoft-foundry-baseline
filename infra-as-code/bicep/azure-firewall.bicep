@@ -24,6 +24,10 @@ param mcpServersSubnetName string
 @minLength(8)
 param jumpBoxesSubnetName string
 
+@description('The name of the subnet hosting private endpoints, where the container registry private endpoint surfaces. Must be in the same virtual network that is provided.')
+@minLength(8)
+param privateEndpointsSubnetName string
+
 // ---- Existing resources ----
 
 resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2025-07-01' existing = {
@@ -44,6 +48,10 @@ resource virtualNetwork 'Microsoft.Network/virtualNetworks@2025-07-01' existing 
 
   resource jumpBoxesSubnet 'subnets' existing = {
     name: jumpBoxesSubnetName
+  }
+
+  resource privateEndpointsSubnet 'subnets' existing = {
+    name: privateEndpointsSubnetName
   }
 
   resource firewallManagementSubnet 'subnets' existing = {
@@ -124,6 +132,34 @@ resource azureFirewallPolicy 'Microsoft.Network/firewallPolicies@2025-07-01' = {
                 'AzureFrontDoor.FirstParty'
                 'AzureActiveDirectory'
                 'AzureMonitor'
+              ]
+              destinationPorts: ['443']
+            }
+          ]
+        }
+        {
+          ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
+          name: 'agent-registry-egress'
+          priority: 950
+          action: {
+            type: 'Allow'
+          }
+          rules: [
+            {
+              // Allow the Foundry Agent Service runtime to pull its container image from the
+              // registry private endpoint. The agent egress subnet forces traffic through this
+              // firewall, and the registry is only reachable over its private endpoint (public
+              // network access disabled), so the pull must be explicitly allowed here. The
+              // destination is the private endpoint subnet range rather than the
+              // MicrosoftContainerRegistry service tag, because that tag covers the registry's
+              // public IP ranges and not the private endpoint's in-VNet address.
+              ruleType: 'NetworkRule'
+              name: 'allow-agent-image-pull'
+              ipProtocols: ['TCP']
+              sourceAddresses: ['${virtualNetwork::agentsEgressSubnet.properties.addressPrefix}']
+              destinationAddresses: [
+                '${virtualNetwork::privateEndpointsSubnet.properties.addressPrefix}'
+                'AzureActiveDirectory' // Entra ID token acquisition for registry authentication.
               ]
               destinationPorts: ['443']
             }
