@@ -84,6 +84,7 @@ module deployAzureFirewall 'azure-firewall.bicep' = {
     agentsEgressSubnetName: deployVirtualNetwork.outputs.agentsEgressSubnetName
     mcpServersSubnetName: deployVirtualNetwork.outputs.mcpServersSubnetName
     jumpBoxesSubnetName: deployVirtualNetwork.outputs.jumpBoxesSubnetName
+    privateEndpointsSubnetName: deployVirtualNetwork.outputs.privateEndpointsSubnetName
   }
 }
 
