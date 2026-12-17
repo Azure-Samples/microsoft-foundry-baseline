@@ -17,9 +17,9 @@ param location string = resourceGroup().location
 @minLength(4)
 param logAnalyticsWorkspaceName string
 
-@description('The name of the web deploy file. The file should reside in a deploy container in the Azure Storage account. E.g. chatui.zip.')
-@minLength(5)
-param publishFileName string
+@description('The name of the existing Azure Container Registry that hosts the chat web app container image.')
+@minLength(1)
+param existingAcrName string
 
 @description('The name of the existing virtual network that this Web App instance will be deployed into for egress and a private endpoint for ingress.')
 @minLength(1)
@@ -32,10 +32,6 @@ param appServicesSubnetName string
 @description('The name of the subnet that private endpoints in the workload should surface in.')
 @minLength(1)
 param privateEndpointsSubnetName string
-
-@description('The name of the existing Azure Storage account that the Azure Web App will be pulling code deployments from.')
-@minLength(3)
-param existingWebAppDeploymentStorageAccountName string
 
 @description('The name of the existing Azure Application Insights instance that the Azure Web App will be using.')
 @minLength(1)
@@ -70,18 +66,18 @@ resource virtualNetwork 'Microsoft.Network/virtualNetworks@2025-07-01' existing 
   }
 }
 
-@description('Existing Azure Storage account. This is where the web app code is deployed from.')
-resource webAppDeploymentStorageAccount 'Microsoft.Storage/storageAccounts@2026-04-01' existing = {
-  name: existingWebAppDeploymentStorageAccountName
-}
-
 resource logWorkspace 'Microsoft.OperationalInsights/workspaces@2025-07-01' existing = {
   name: logAnalyticsWorkspaceName
 }
 
-@description('Built-in Role: [Storage Blob Data Reader](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#storage-blob-data-reader)')
-resource blobDataReaderRole 'Microsoft.Authorization/roleDefinitions@2022-05-01-preview' existing = {
-  name: '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
+@description('Existing Azure Container Registry. Hosts the container image for the chat web app.')
+resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
+  name: existingAcrName
+}
+
+@description('Built-in Role: [AcrPull](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#acrpull)')
+resource acrPullRole 'Microsoft.Authorization/roleDefinitions@2022-05-01-preview' existing = {
+  name: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   scope: subscription()
 }
 
@@ -125,12 +121,12 @@ resource appServiceManagedIdentity 'Microsoft.ManagedIdentity/userAssignedIdenti
   }
 }
 
-@description('Grant the App Service managed identity storage data reader role permissions')
-resource blobDataReaderRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: webAppDeploymentStorageAccount
-  name: guid(webAppDeploymentStorageAccount.id, appServiceManagedIdentity.id, blobDataReaderRole.id)
+@description('Grant the App Service user-assigned identity AcrPull permission so it can pull the chat web app image from the container registry.')
+resource acrPullRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: acr
+  name: guid(acr.id, appServiceManagedIdentity.id, acrPullRole.id)
   properties: {
-    roleDefinitionId: blobDataReaderRole.id
+    roleDefinitionId: acrPullRole.id
     principalType: 'ServicePrincipal'
     principalId: appServiceManagedIdentity.properties.principalId
   }
@@ -209,27 +205,28 @@ resource webApp 'Microsoft.Web/sites@2025-03-01' = {
       http20Enabled: false
       publicNetworkAccess: 'Disabled'
       alwaysOn: true
-      linuxFxVersion: 'DOTNETCORE|10.0'
+      linuxFxVersion: 'DOCKER|${acr.properties.loginServer}/chatui:latest'
       netFrameworkVersion: null
       windowsFxVersion: null
+      acrUseManagedIdentityCreds: true // Use a managed identity (instead of credentials) to pull the container image
+      #disable-next-line BCP037 // Valid property, not yet in the schema
+      acrUserManagedIdentityID: appServiceManagedIdentity.properties.clientId // Pull with this user-assigned identity (AcrPull granted in IaC)
     }
   }
   dependsOn: [
-    blobDataReaderRoleAssignment
+    acrPullRoleAssignment
   ]
 
   @description('Default configuration for the web app.')
   resource appsettings 'config' = {
     name: 'appsettings'
     properties: {
-      WEBSITE_RUN_FROM_PACKAGE: '${webAppDeploymentStorageAccount.properties.primaryEndpoints.blob}deploy/${publishFileName}'
-      WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID: appServiceManagedIdentity.id
       APPLICATIONINSIGHTS_CONNECTION_STRING: applicationInsights.properties.ConnectionString
       AZURE_CLIENT_ID: appServiceManagedIdentity.properties.clientId
       ApplicationInsightsAgent_EXTENSION_VERSION: '~3'
       AIProjectEndpoint:  foundry::project.properties.endpoints['AI Foundry API']
-      AIAgentId: 'Not yet set' // Will be set once the agent is created
-      AIAgentVersion: 'Not yet set' // Will be set once the agent is created
+      AIAgentName: 'baseline-chatbot-agent' // The app derives the agent endpoint from the project endpoint and this name
+      WEBSITES_PORT: '8080'
       XDT_MicrosoftApplicationInsights_Mode: 'Recommended'
     }
   }

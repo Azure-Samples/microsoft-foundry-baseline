@@ -18,10 +18,6 @@ param customDomainName string = 'contoso.com'
 @minLength(1)
 param appGatewayListenerCertificate string
 
-@description('The name of the web deploy file. The file should reside in a deploy container in the Azure Storage account. Defaults to chatui.zip')
-@minLength(5)
-param publishFileName string = 'chatui.zip'
-
 @description('Specifies the password of the administrator account on the Windows jump box.\n\nComplexity requirements: 3 out of 4 conditions below need to be fulfilled:\n- Has lower characters\n- Has upper characters\n- Has a digit\n- Has a special character\n\nDisallowed values: "abc@123", "P@$$w0rd", "P@ssw0rd", "P@ssword123", "Pa$$word", "pass@word1", "Password!", "Password1", "Password22", "iloveyou!"')
 @secure()
 @minLength(8)
@@ -88,6 +84,7 @@ module deployAzureFirewall 'azure-firewall.bicep' = {
     agentsEgressSubnetName: deployVirtualNetwork.outputs.agentsEgressSubnetName
     mcpServersSubnetName: deployVirtualNetwork.outputs.mcpServersSubnetName
     jumpBoxesSubnetName: deployVirtualNetwork.outputs.jumpBoxesSubnetName
+    privateEndpointsSubnetName: deployVirtualNetwork.outputs.privateEndpointsSubnetName
   }
 }
 
@@ -171,20 +168,21 @@ module deployFoundryProject 'ai-foundry-project.bicep' = {
 
 // Deploy the Azure Web App resources for the chat UI.
 
-@description('Deploy an Azure Storage account that is used by the Azure Web App for the deployed application code.')
-module deployWebAppStorage 'web-app-storage.bicep' = {
-  name: 'webAppStorageDeploy'
+@description('Deploy an Azure Container Registry used as the deployment medium for the chat web app and the hosted agent.')
+module deployAcr 'acr.bicep' = {
+  name: 'acrDeploy'
   scope: resourceGroup()
   params: {
     location: location
     baseName: baseName
-    logAnalyticsWorkspaceName: logAnalyticsWorkspace.name
+    existingFoundryName: deployFoundry.outputs.foundryName
+    existingFoundryProjectName: deployFoundryProject.outputs.aiAgentProjectName
+    existingAgentUserManagedIdentityName: deployAIAgentServiceDependencies.outputs.agentUserManagedIdentityName
     virtualNetworkName: deployVirtualNetwork.outputs.virtualNetworkName
     privateEndpointsSubnetName: deployVirtualNetwork.outputs.privateEndpointsSubnetName
-    debugUserPrincipalId: yourPrincipalId
   }
   dependsOn: [
-    deployAIAgentServiceDependencies // There is a Storage account in the Foundry Agent Service dependencies module, both will be updating the same private DNS zone, want to run them in series to avoid conflict errors.
+    deployFoundryProject // Needs the Foundry project managed identity to grant image-pull roles.
   ]
 }
 
@@ -221,11 +219,10 @@ module deployWebApp 'web-app.bicep' = {
     location: location
     baseName: baseName
     logAnalyticsWorkspaceName: logAnalyticsWorkspace.name
-    publishFileName: publishFileName
     virtualNetworkName: deployVirtualNetwork.outputs.virtualNetworkName
     appServicesSubnetName: deployVirtualNetwork.outputs.appServicesSubnetName
     privateEndpointsSubnetName: deployVirtualNetwork.outputs.privateEndpointsSubnetName
-    existingWebAppDeploymentStorageAccountName: deployWebAppStorage.outputs.appDeployStorageName
+    existingAcrName: deployAcr.outputs.acrName
     existingWebApplicationInsightsResourceName: deployApplicationInsights.outputs.applicationInsightsName
     existingFoundryResourceName: deployFoundry.outputs.foundryName
     existingFoundryProjectName: deployFoundryProject.outputs.aiAgentProjectName
