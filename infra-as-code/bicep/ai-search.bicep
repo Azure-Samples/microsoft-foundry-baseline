@@ -71,7 +71,7 @@ resource azureAiSearchService 'Microsoft.Search/searchServices@2026-03-01-previe
     semanticSearch: 'disabled'
     publicNetworkAccess: 'disabled'
     networkRuleSet: {
-      bypass: 'None'
+      bypass: 'AzureServices'
       ipRules: []
     }
   }
