@@ -192,6 +192,9 @@ The following steps are required to deploy the infrastructure from the command l
      -p yourPrincipalId=${PRINCIPAL_ID}
    ```
 
+   > [!NOTE]
+   > **Re-deploying this baseline:** The `capabilitySettings` property on the Foundry project is immutable — it can only be set at creation time. If you need to re-deploy this baseline with different settings, delete the resource group and start fresh from step 1.
+
 ### 2. Deploy an agent in the Microsoft Foundry Agent Service
 
 To test this scenario, you'll be deploying a hosted AI agent included in this repository. The agent uses a GPT model combined with a Bing search for grounding data, and it runs as your own containerized code on Foundry Agent Service. Deploying an agent requires data plane access to Foundry. In this architecture, a network perimeter is established, and you must interact with the Foundry portal and its resources from within the network.
