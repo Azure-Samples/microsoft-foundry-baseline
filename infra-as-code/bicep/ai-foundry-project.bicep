@@ -82,7 +82,7 @@ resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing
 // ---- New resources ----
 
 @description('Existing Foundry account. The project will be created as a child resource of this account.')
-resource foundry 'Microsoft.CognitiveServices/accounts@2026-05-15-preview' existing  = {
+resource foundry 'Microsoft.CognitiveServices/accounts@2026-07-15-preview' existing  = {
   name: existingFoundryName
 
   resource project 'projects' = {
@@ -97,6 +97,11 @@ resource foundry 'Microsoft.CognitiveServices/accounts@2026-05-15-preview' exist
     properties: {
       description: 'Chat using internet data in your Foundry Agent.'
       displayName: 'Chat with Internet Data'
+      capabilitySettings: {
+        blobStore: agentStorageAccount.id
+        documentStore: cosmosDbAccount.id
+        vectorStore: azureAISearchService.id
+      }
     }
 
     @description('Create project connection to CosmosDB (thread storage); dependency for Foundry Agent Service.')
@@ -174,20 +179,7 @@ resource foundry 'Microsoft.CognitiveServices/accounts@2026-05-15-preview' exist
       ]
     }
 
-    @description('Create the Foundry Agent Service capability host.')
-    resource aiAgentService 'capabilityHosts' = {
-      name: 'projectagents'
-      properties: {
-        #disable-next-line BCP037 // This is a valid property, just not part of the schema https://learn.microsoft.com/azure/templates/microsoft.cognitiveservices/accounts/capabilityhosts?pivots=deployment-language-bicep#capabilityhostproperties
-        capabilityHostKind: 'Agents'
-        vectorStoreConnections: ['${aiSearchConnection.name}']
-        storageConnections: ['${storageConnection.name}']
-        threadStorageConnections: ['${threadStorageConnection.name}']
-      }
-      dependsOn: [
-        applicationInsightsConnection  // Single thread changes to the project, else conflict errors tend to happen
-      ]
-    }
+
 
     @description('Create project connection to Bing grounding data. Useful for future agents that get created.')
     resource bingGroundingConnection 'connections' = {
@@ -208,7 +200,7 @@ resource foundry 'Microsoft.CognitiveServices/accounts@2026-05-15-preview' exist
         isSharedToAll: false
       }
       dependsOn: [
-        aiAgentService  // Deploy after the Foundry Agent Service is provisioned, not a dependency.
+        applicationInsightsConnection
       ]
     }
   }
@@ -242,7 +234,7 @@ module containersWriterSqlAssignment './modules/cosmosdbSqlRoleAssignment.bicep'
     scopeUserContainerId: scopeAllContainers
   }
   dependsOn: [
-    foundry::project::aiAgentService
+    foundry::project  // Wait for project (with capabilitySettings) to provision before assigning data plane role
   ]
 }
   
