@@ -233,7 +233,9 @@ module containersWriterSqlAssignment './modules/cosmosdbSqlRoleAssignment.bicep'
     existingCosmosCollectionTypeName: 'containers'
     scopeUserContainerId: scopeAllContainers
   }
-
+  dependsOn: [
+    foundry::project  // Wait for project (with capabilitySettings) to provision before assigning data plane role
+  ]
 }
   
 // ---- Outputs ----
