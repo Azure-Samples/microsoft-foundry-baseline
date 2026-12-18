@@ -27,7 +27,7 @@ The implementation covers the following scenarios:
 
 ### Setting up Microsoft Foundry to host agents
 
-Microsoft Foundry hosts Foundry Agent Service as a capability. Foundry Agent service's REST APIs are exposed as a Foundry private endpoint within the network, and the agents' all egress through a delegated subnet which is routed through Azure Firewall for any internet traffic. This architecture deploys the Foundry Agent Service with its dependencies hosted within your own Azure subscription. As such, this architecture includes an Azure Storage account, Azure AI Search instance, and an Azure Cosmos DB account specifically for the Foundry Agent Service to manage.
+Microsoft Foundry hosts Foundry Agent Service as a capability. Foundry Agent service's REST APIs are exposed as a Foundry private endpoint within the network, and the agents' all egress through a delegated subnet which is routed through Azure Firewall for any internet traffic. This architecture deploys the Foundry Agent Service with its dependencies hosted within your own Azure subscription. As such, this architecture includes an Azure Storage account, Foundry IQ (Azure AI Search) instance, and an Azure Cosmos DB account specifically for the Foundry Agent Service to manage.
 
 ![Diagram that shows a baseline end-to-end chat architecture that uses Microsoft Foundry.](docs/media/baseline-azure-ai-foundry.svg)
 
@@ -383,7 +383,7 @@ Most Azure resources deployed in the prior steps will incur ongoing charges unle
 
 Additionally, a few of the resources deployed enter soft delete status which will restrict the ability to redeploy another resource with the same name or DNS entry; and might not release quota. It's best to purge any soft deleted resources once you are done exploring. Use the following commands to delete the deployed resources and resource group and to purge each of the resources with soft delete.
 
-1. Delete the resource level locks for Foundry project capability host dependencies
+1. Delete the resource level locks for Foundry project capability settings dependencies
 
    ```bash
    az lock delete -g $RESOURCE_GROUP --resource-type 'Microsoft.Storage/storageAccounts' --resource stagent${BASE_NAME} -n stagent${BASE_NAME}-lock
